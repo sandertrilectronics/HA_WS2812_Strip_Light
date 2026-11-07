@@ -1,0 +1,33 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "OTA: Build, flash and monitor",
+            "type": "shell",
+            "command": ". '${config:idf.espIdfPathWin}\\export.ps1' > $null; if ($?) { idf.py build; if ($LASTEXITCODE -eq 0) { python tools/ota.py ${config:ota.host} } }",
+            "options": {
+                "shell": { "executable": "powershell.exe", "args": ["-NoProfile", "-Command"] },
+                "env": {
+                    "IDF_TOOLS_PATH": "${config:idf.toolsPathWin}",
+                    "IDF_PYTHON_ENV_PATH": "${config:idf.toolsPathWin}\\python_env\\idf5.1_py3.11_env",
+                    "IDF_CCACHE_ENABLE": "1",
+                    "IDF_TARGET": "esp32c3"
+                }
+            },
+            "problemMatcher": ["$gcc"],
+            "group": { "kind": "build", "isDefault": true }
+        },
+        {
+            "label": "OTA: Flash only (no build)",
+            "type": "shell",
+            "command": "python tools/ota.py ${config:ota.host}",
+            "problemMatcher": []
+        },
+        {
+            "label": "OTA: Monitor log",
+            "type": "shell",
+            "command": "python tools/ota.py ${config:ota.host} --monitor-only",
+            "problemMatcher": []
+        }
+    ]
+}

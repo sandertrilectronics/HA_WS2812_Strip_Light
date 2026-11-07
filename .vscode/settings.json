@@ -1,0 +1,46 @@
+{
+    "C_Cpp.intelliSenseEngine": "default",
+    "files.watcherExclude": {
+        "**/build/**": true,
+        "**/managed_components/**": true
+    },
+    "search.exclude": {
+        "**/build": true
+    },
+    "idf.espIdfPathWin": "C:\\esp32\\v51\\esp-idf\\esp-idf",
+    "idf.openOcdConfigs": [
+        "board/esp32c3-ftdi.cfg"
+    ],
+    "idf.portWin": "COM20",
+    "idf.toolsPathWin": "C:\\esp32\\v51\\.espressif",
+    "files.associations": {
+        "gpio.h": "c",
+        "rmt_encoder.h": "c",
+        "array": "c",
+        "ranges": "c",
+        "span": "c",
+        "vector": "c",
+        "xstring": "c",
+        "xutility": "c",
+        "string": "c",
+        "string_view": "c",
+        "stepper_driver_tmc2208.h": "c",
+        "esp_system.h": "c",
+        "stepper_motor_encoder.h": "c",
+        "gptimer.h": "c",
+        "stdbool.h": "c",
+        "typeinfo": "c"
+    },
+    "idf.flashType": "UART",
+    "idf.customExtraVars": {
+        "OPENOCD_SCRIPTS": "C:\\esp32\\v44\\.espressif\\tools\\openocd-esp32\\v0.11.0-esp32-20221026/openocd-esp32/share/openocd/scripts",
+        "IDF_CCACHE_ENABLE": "1",
+        "IDF_TOOLS_PATH": "C:\\esp32\\v51\\.espressif",
+        "IDF_PATH": "C:\\esp32\\v51\\esp-idf\\esp-idf",
+        "IDF_PYTHON_ENV_PATH": "C:\\esp32\\v51\\.espressif\\python_env\\idf5.1_py3.11_env",
+        "IDF_TARGET": "esp32c3"
+    },
+    "idf.currentSetup": "C:\\esp32\\v51\\esp-idf\\esp-idf",
+    "idf.port": "COM20",
+    "ota.host": "192.168.10.254"
+}

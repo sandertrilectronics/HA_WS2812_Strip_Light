@@ -1,0 +1,73 @@
+# Prerequisites
+*.d
+
+# Object files
+*.o
+*.ko
+*.obj
+*.elf
+
+# Linker output
+*.ilk
+*.map
+*.exp
+
+# Precompiled Headers
+*.gch
+*.pch
+
+# Libraries
+*.lib
+*.a
+*.la
+*.lo
+
+# Shared objects (inc. Windows DLLs)
+*.dll
+*.so
+*.so.*
+*.dylib
+
+# Executables
+*.exe
+*.out
+*.app
+*.i*86
+*.x86_64
+*.hex
+
+# Debug files
+*.dSYM/
+*.su
+*.idb
+*.pdb
+
+# Kernel Module Compile Results
+*.mod*
+*.cmd
+.tmp_versions/
+modules.order
+Module.symvers
+Mkfile.old
+dkms.conf
+
+/build
+/.vscode/VC.DB*
+
+# Local WiFi credentials (see main/secret.h.example)
+main/secret.h
+
+# ESP-IDF generated / local files
+sdkconfig.old
+/managed_components
+*.bin
+*.log
+
+# Output of a CMake run in the project root instead of /build
+/CMakeFiles
+/CMakeCache.txt
+/bootloader
+/bootloader-prefix
+/esp-idf
+/config
+/components
