@@ -2,11 +2,12 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "board.h"
 
 // Ai-Thinker Rd-03D 24 GHz radar on UART1
 #define RD03D_UART_NUM      1
-#define RD03D_RX_GPIO       6       // ESP RX  <- radar TX
-#define RD03D_TX_GPIO       5       // ESP TX  -> radar RX
+#define RD03D_RX_GPIO       BOARD_RADAR_RX_GPIO
+#define RD03D_TX_GPIO       BOARD_RADAR_TX_GPIO
 #define RD03D_BAUD          256000
 
 typedef struct {

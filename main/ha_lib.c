@@ -413,30 +413,45 @@ static uint8_t _cleanup_stale_discovery(esp_mqtt_client_handle_t client, const c
     return 1;
 }
 
-// (Re)publish discovery configs and subscribe to command topics, then
-// schedule the availability publish. Called on connect and on HA birth message.
-static void _publish_discovery(esp_mqtt_client_handle_t client)
+// (Re)publish discovery configs, subscribe to command topics (only when subscribe is set),
+// then schedule the availability publish. Called on connect (subscribe = 1) and on the HA
+// birth message (subscribe = 0): subscribing again makes the broker resend all retained
+// messages, including a retained birth message, which would start this over in a loop.
+static void _publish_discovery(esp_mqtt_client_handle_t client, uint8_t subscribe)
 {
     char buffer[256];
     char discover_packet[1024];
 
-    // listen for Home Assistant birth message so we can re-announce after HA/broker restarts
-    esp_mqtt_client_subscribe(client, "homeassistant/status", 1);
+    if (subscribe) {
+        // listen for Home Assistant birth message so we can re-announce after HA/broker restarts
+        esp_mqtt_client_subscribe(client, "homeassistant/status", 1);
 
-    // receive all retained discovery configs for this device, so stale ones from
-    // older firmware can be removed (see _cleanup_stale_discovery)
-    snprintf(buffer, sizeof(buffer), "homeassistant/+/%s/+/config", _ha_lib_id);
-    esp_mqtt_client_subscribe(client, buffer, 1);
+        // receive all retained discovery configs for this device, so stale ones from
+        // older firmware can be removed (see _cleanup_stale_discovery)
+        snprintf(buffer, sizeof(buffer), "homeassistant/+/%s/+/config", _ha_lib_id);
+        esp_mqtt_client_subscribe(client, buffer, 1);
+
+        for (uint8_t i = 0; i < _subscribe_buffer_index; i++) {
+            const char *cmd = NULL;
+            switch (_subscribe_buffer[i].type) {
+                case HA_COMPONENT_COVER:  cmd = "cover/%s/set";   break;
+                case HA_COMPONENT_SWITCH: cmd = "switch/%s/set";  break;
+                case HA_COMPONENT_BUTTON: cmd = "button/%s/press"; break;
+                case HA_COMPONENT_NUMBER: cmd = "number/%s/set";  break;
+                case HA_COMPONENT_SELECT: cmd = "select/%s/set";  break;
+                case HA_COMPONENT_LIGHT:  cmd = "light/%s/set";   break;
+                default: break;
+            }
+            if (cmd) {
+                snprintf(buffer, sizeof(buffer), cmd, _subscribe_buffer[i].unique_id);
+                esp_mqtt_client_subscribe(client, buffer, 1);
+            }
+        }
+    }
 
     for (uint8_t i = 0; i < _subscribe_buffer_index; i++) {
         switch (_subscribe_buffer[i].type) {
             case HA_COMPONENT_COVER:
-                // subscribe to callbacks
-                snprintf(buffer, sizeof(buffer), "cover/%s/set", _subscribe_buffer[i].unique_id);
-                esp_mqtt_client_subscribe(client, buffer, 1);
-                //snprintf(buffer, sizeof(buffer), "cover/%s/state", _subscribe_buffer[i].unique_id);
-                //esp_mqtt_client_subscribe(client, buffer, 1);
-
                 // publish discover packet
                 snprintf(buffer, sizeof(buffer), "homeassistant/cover/%s/%s/config", _ha_lib_id, _subscribe_buffer[i].unique_id);
                 _create_discover_packet_cover(discover_packet, sizeof(discover_packet), (ha_cover_param_t *)_subscribe_buffer[i].config_struct, _subscribe_buffer[i].unique_id);
@@ -444,12 +459,6 @@ static void _publish_discovery(esp_mqtt_client_handle_t client)
                 break;
 
             case HA_COMPONENT_SWITCH:
-                // subscribe to callbacks
-                snprintf(buffer, sizeof(buffer), "switch/%s/set", _subscribe_buffer[i].unique_id);
-                esp_mqtt_client_subscribe(client, buffer, 1);
-                //snprintf(buffer, sizeof(buffer), "switch/%s/state", _subscribe_buffer[i].unique_id);
-                //esp_mqtt_client_subscribe(client, buffer, 1);
-
                 // publish discover packet
                 snprintf(buffer, sizeof(buffer), "homeassistant/switch/%s/%s/config", _ha_lib_id, _subscribe_buffer[i].unique_id);
                 _create_discover_packet_switch(discover_packet, sizeof(discover_packet), (ha_switch_param_t *)_subscribe_buffer[i].config_struct, _subscribe_buffer[i].unique_id);
@@ -457,10 +466,6 @@ static void _publish_discovery(esp_mqtt_client_handle_t client)
                 break;
 
             case HA_COMPONENT_BUTTON:
-                // subscribe to callbacks
-                snprintf(buffer, sizeof(buffer), "button/%s/press", _subscribe_buffer[i].unique_id);
-                esp_mqtt_client_subscribe(client, buffer, 1);
-
                 // publish discover packet
                 snprintf(buffer, sizeof(buffer), "homeassistant/button/%s/%s/config", _ha_lib_id, _subscribe_buffer[i].unique_id);
                 _create_discover_packet_button(discover_packet, sizeof(discover_packet), (ha_button_param_t *)_subscribe_buffer[i].config_struct, _subscribe_buffer[i].unique_id);
@@ -475,10 +480,6 @@ static void _publish_discovery(esp_mqtt_client_handle_t client)
                 break;
 
             case HA_COMPONENT_NUMBER:
-                // subscribe to callbacks
-                snprintf(buffer, sizeof(buffer), "number/%s/set", _subscribe_buffer[i].unique_id);
-                esp_mqtt_client_subscribe(client, buffer, 1);
-
                 // publish discover packet
                 snprintf(buffer, sizeof(buffer), "homeassistant/number/%s/%s/config", _ha_lib_id, _subscribe_buffer[i].unique_id);
                 _create_discover_packet_number(discover_packet, sizeof(discover_packet), (ha_number_param_t *)_subscribe_buffer[i].config_struct, _subscribe_buffer[i].unique_id);
@@ -486,10 +487,6 @@ static void _publish_discovery(esp_mqtt_client_handle_t client)
                 break;
 
             case HA_COMPONENT_SELECT:
-                // subscribe to callbacks
-                snprintf(buffer, sizeof(buffer), "select/%s/set", _subscribe_buffer[i].unique_id);
-                esp_mqtt_client_subscribe(client, buffer, 1);
-
                 // publish discover packet
                 snprintf(buffer, sizeof(buffer), "homeassistant/select/%s/%s/config", _ha_lib_id, _subscribe_buffer[i].unique_id);
                 _create_discover_packet_select(discover_packet, sizeof(discover_packet), (ha_select_param_t *)_subscribe_buffer[i].config_struct, _subscribe_buffer[i].unique_id);
@@ -497,10 +494,6 @@ static void _publish_discovery(esp_mqtt_client_handle_t client)
                 break;
 
             case HA_COMPONENT_LIGHT:
-                // subscribe to callbacks
-                snprintf(buffer, sizeof(buffer), "light/%s/set", _subscribe_buffer[i].unique_id);
-                esp_mqtt_client_subscribe(client, buffer, 1);
-
                 // publish discover packet
                 snprintf(buffer, sizeof(buffer), "homeassistant/light/%s/%s/config", _ha_lib_id, _subscribe_buffer[i].unique_id);
                 _create_discover_packet_light(discover_packet, sizeof(discover_packet), (ha_light_param_t *)_subscribe_buffer[i].config_struct, _subscribe_buffer[i].unique_id);
@@ -528,7 +521,7 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
     case MQTT_EVENT_CONNECTED:
         ESP_LOGI("MQTT", "MQTT_EVENT_CONNECTED");
     
-        _publish_discovery(client);
+        _publish_discovery(client, 1);
         break;
     case MQTT_EVENT_DISCONNECTED:
         ESP_LOGI("MQTT", "MQTT_EVENT_DISCONNECTED");
@@ -562,9 +555,10 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
         // Home Assistant birth message: HA (or the broker) restarted, re-announce everything
         if (event->topic_len == strlen("homeassistant/status") &&
             memcmp(event->topic, "homeassistant/status", event->topic_len) == 0) {
-            if (event->data_len == 6 && memcmp(event->data, "online", 6) == 0) {
+            // a retained "online" arrives right after subscribing: we just published everything
+            if (!event->retain && event->data_len == 6 && memcmp(event->data, "online", 6) == 0) {
                 ESP_LOGI("MQTT", "Home Assistant online, republishing discovery");
-                _publish_discovery(client);
+                _publish_discovery(client, 0);
             }
             break;
         }

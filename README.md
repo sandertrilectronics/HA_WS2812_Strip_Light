@@ -1,6 +1,6 @@
 # HA WS2812 Strip Light
 
-ESP32-C3 firmware for a tunable-white LED strip (warm/cold white) that shows up in
+ESP32-C6 (PCB rev 2) / ESP32-C3 (PCB rev 1) firmware for a tunable-white LED strip (warm/cold white) that shows up in
 Home Assistant through MQTT discovery.
 
 ## Features
@@ -15,7 +15,9 @@ Home Assistant through MQTT discovery.
 ## Setup
 
 1. Copy `main/secret.h.example` to `main/secret.h` and fill in your WiFi credentials.
-2. Build and flash with ESP-IDF 5.1 (`idf.py build flash`).
+2. Build and flash with ESP-IDF 5.1 (`idf.py build flash`). The project is set up for PCB rev 2
+   (ESP32-C6); for the rev 1 board run `idf.py set-target esp32c3` first. Pins per board are in
+   `main/board.h`.
 3. Open the device's web page and set the MQTT broker, device name and LED count.
 
 ## OTA from VS Code

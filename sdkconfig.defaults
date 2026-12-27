@@ -1,0 +1,3 @@
+# Target-independent settings; switch boards with: idf.py set-target esp32c6 (PCB rev 2) / esp32c3 (rev 1)
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y

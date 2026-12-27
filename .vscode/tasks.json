@@ -11,7 +11,7 @@
                     "IDF_TOOLS_PATH": "${config:idf.toolsPathWin}",
                     "IDF_PYTHON_ENV_PATH": "${config:idf.toolsPathWin}\\python_env\\idf5.1_py3.11_env",
                     "IDF_CCACHE_ENABLE": "1",
-                    "IDF_TARGET": "esp32c3"
+                    "IDF_TARGET": "esp32c6"
                 }
             },
             "problemMatcher": ["$gcc"],

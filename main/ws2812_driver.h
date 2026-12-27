@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "esp_err.h"
+#include "board.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -13,7 +14,7 @@ extern "C" {
 #define DRIVER_TM1814           1
 
 // WS2812 LED Strip Configuration
-#define WS2812_GPIO_PIN         7     // GPIO pin for WS2812 data line
+#define WS2812_GPIO_PIN         BOARD_STRIP_DATA_GPIO
 #define WS2812_RMT_CHANNEL      RMT_CHANNEL_0
 #define WS2812_RMT_TX_GPIO      WS2812_GPIO_PIN
 

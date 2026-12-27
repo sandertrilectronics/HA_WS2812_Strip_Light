@@ -42,6 +42,7 @@ static char s_ip_addr_str[16] = "0.0.0.0";
 static bool s_handle_event_got_ip_address = false;
 static bool s_handle_event_got_ip_address_mqtt = false;
 static bool s_handle_event_disconnected = false;
+static volatile bool s_wifi_connected = false;     // has an IP address (status LED)
 
 //-----------------------------------------------------------------------------
 static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data)
@@ -60,6 +61,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
         printf("Disconnected. Connecting to the AP again...\n");
         esp_wifi_connect();
         s_handle_event_disconnected = true;
+        s_wifi_connected = false;
         break;
 
     default:
@@ -84,6 +86,7 @@ static void ip_event_handler(void *arg, esp_event_base_t event_base, int32_t eve
         snprintf(s_ip_addr_str, sizeof(s_ip_addr_str), IPSTR, IP2STR(&event->ip_info.ip));
         s_handle_event_got_ip_address = true;
         s_handle_event_got_ip_address_mqtt = true;
+        s_wifi_connected = true;
         break;
     }
 
@@ -472,6 +475,59 @@ static float _cur_level = 0.0f;     // current brightness 0..255 (0 = dark)
 static float _cur_mireds = 400.0f;  // current colour temperature
 static bool _shown_on = false;      // on/off state the output is (moving) towards
 
+// Strip supply (PCB rev 2): switched on before anything lit is sent, and off again once the
+// strip has been fully dark for STRIP_POWER_OFF_DELAY_US. Covers off, effects and radar mode.
+#define STRIP_POWER_UP_MS           10
+#define STRIP_POWER_OFF_DELAY_US    (1000LL * 1000)
+
+static bool _strip_powered = false;
+static bool _strip_lit = false;     // the last frame sent had a lit LED (it stays shown)
+static int64_t _strip_dark_us = 0;  // when the strip went dark
+
+static void strip_power_init(void) {
+#ifdef BOARD_STRIP_POWER_GPIO
+    gpio_reset_pin(BOARD_STRIP_POWER_GPIO);
+    gpio_set_direction(BOARD_STRIP_POWER_GPIO, GPIO_MODE_OUTPUT);
+    gpio_set_level(BOARD_STRIP_POWER_GPIO, 0);
+#else
+    _strip_powered = true;          // always powered
+#endif
+}
+
+// Send the pixel buffer to the strip; replaces ws2812_update() in this file.
+static void strip_show(void) {
+    bool lit = false;
+    for (int i = 0; i < led_strip.led_count; i++) {
+        if (led_strip.pixel_buffer[i]) { lit = true; break; }
+    }
+    if (!lit && _strip_lit) {
+        _strip_dark_us = esp_timer_get_time();
+    }
+    _strip_lit = lit;
+    if (lit) {
+#ifdef BOARD_STRIP_POWER_GPIO
+        if (!_strip_powered) {
+            gpio_set_level(BOARD_STRIP_POWER_GPIO, 1);
+            _strip_powered = true;
+            // +1: a delay of n ticks can end just after the next tick boundary
+            vTaskDelay(pdMS_TO_TICKS(STRIP_POWER_UP_MS) + 1);
+            ws2812_blank(&led_strip, LED_COUNT_MAX);    // LEDs past led_count start dark too
+        }
+#endif
+    }
+    ws2812_update(&led_strip);
+}
+
+// Call every tick: switches the supply off after the strip has been dark for a while.
+static void strip_power_idle(void) {
+#ifdef BOARD_STRIP_POWER_GPIO
+    if (_strip_powered && !_strip_lit && esp_timer_get_time() - _strip_dark_us > STRIP_POWER_OFF_DELAY_US) {
+        gpio_set_level(BOARD_STRIP_POWER_GPIO, 0);
+        _strip_powered = false;
+    }
+#endif
+}
+
 static float _from_level, _from_mireds, _to_level, _to_mireds;
 static uint32_t _ease_ticks = 0, _ease_pos = 0;
 
@@ -582,7 +638,7 @@ static void light_draw(void) {
             ws2812_set_pixel(&led_strip, i, color);
         }
     }
-    ws2812_update(&led_strip);
+    strip_show();
 }
 
 // Start a fade from the current output to (level, mireds); 0 ms jumps immediately.
@@ -640,7 +696,7 @@ static void light_run_sequence(bool on, float level, float mireds, const uint16_
             else                color = light_color(mireds, level * f);
             ws2812_set_pixel(&led_strip, i, color);
         }
-        ws2812_update(&led_strip);
+        strip_show();
         vTaskDelay(pdMS_TO_TICKS(LIGHT_TICK_MS));
     }
 }
@@ -738,7 +794,7 @@ static void light_fluorescent_on(int tube_size, float level, float mireds) {
             }
         }
         if (changed) {
-            ws2812_update(&led_strip);
+            strip_show();
         }
         vTaskDelay(pdMS_TO_TICKS(LIGHT_TICK_MS));
     }
@@ -815,12 +871,36 @@ static void light_apply(const light_target_t *t) {
 }
 
 ///////////////////////////////////////
+// Status LED (PCB rev 2): fast blink = no WiFi, short flash every second = no MQTT, off = connected
+
+#ifdef BOARD_STATUS_LED_GPIO
+static void status_led_task(void *arg) {
+    gpio_reset_pin(BOARD_STATUS_LED_GPIO);
+    gpio_set_direction(BOARD_STATUS_LED_GPIO, GPIO_MODE_OUTPUT);
+
+    for (uint32_t tick = 0; ; tick++) {
+        int level;
+        if (!s_wifi_connected)              level = tick & 1;           // 5 Hz blink
+        else if (!ha_lib_mqtt_connected())  level = (tick % 10) == 0;   // 100 ms flash per second
+        else                                level = 0;
+        gpio_set_level(BOARD_STATUS_LED_GPIO, level);
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+}
+#endif
+
+///////////////////////////////////////
 
 void app_main(void)
 {
     setup_log_capture();
 
     ESP_LOGI("SYS", "Starting, SW: " SW_VERSION_STR);
+
+    strip_power_init();
+#ifdef BOARD_STATUS_LED_GPIO
+    xTaskCreate(status_led_task, "status_led", 2048, NULL, 1, NULL);
+#endif
 
     // Initialize NVS.
     esp_err_t error = nvs_flash_init();
@@ -881,9 +961,11 @@ void app_main(void)
     else {
         ESP_LOGI("WS2812", "WS2812 LED strip initialized successfully");
 
+#ifndef BOARD_STRIP_POWER_GPIO
         // switch off any LEDs beyond the configured length (left on after reducing led_count;
-        // a reboot doesn't power-cycle the strip)
+        // a reboot doesn't power-cycle the strip). With the power switch, strip_show() does this.
         ws2812_blank(&led_strip, LED_COUNT_MAX);
+#endif
 
         // power-up: switch on with the configured transition and let it finish
         light_target_t boot_target = light_get_target();
@@ -959,6 +1041,7 @@ void app_main(void)
         if (radar_redraw && !fading) {
             light_draw();
         }
+        strip_power_idle();
         if (publish_pending && !fading) {
             ha_lib_light_set_ct_state(light_handle, target.on, target.brightness, target.mireds);
             publish_pending = false;
@@ -975,8 +1058,8 @@ void app_main(void)
         // configuration entities: on change, and periodically in case the broker lost them
         config_publish(periodic);
 
-        // radar: log the measurement once per second
-        if (now_us >= next_radar_us) {
+        // radar: log the measurement once per second (only when the radar display is used)
+        if (radar_active() && now_us >= next_radar_us) {
             next_radar_us = now_us + 1000000LL;
             rd03d_target_t r = rd03d_get();
             if (r.age_ms < 0 || r.age_ms > 2000) {
