@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "driver/gpio.h"
 #include "driver/uart.h"
 #include "driver/ledc.h"
@@ -34,6 +35,7 @@
 #include "ws2812_driver.h"
 #include "cJSON.h"
 #include "esp_random.h"
+#include "rd03d.h"
 
 /////////////////////////////////////////////////////////////////////////////
 static char s_ip_addr_str[16] = "0.0.0.0";
@@ -499,8 +501,87 @@ static uint32_t light_color(float mireds, float brightness) {
     return WS2812_COLOR(ww, cw, 0);
 }
 
+//////////////////////////////////
+// Radar display: the distance between radar_min_mm and radar_max_mm is mapped onto the strip
+// (min = first LED, max = last LED; closer / further is held at the ends). Any detected target
+// lights the strip. A window of radar_width LEDs centred on the target is lit
+// (at the light's brightness / colour temperature): width 14 lights 7 LEDs before and 7 after.
+// Read every tick, so the position is smoothed, and LEDs fade in and out instead of jumping.
+
+#define RADAR_SMOOTH        0.15f   // position low-pass per tick (~65 ms time constant)
+#define RADAR_FADE          0.10f   // LED brightness change per tick (100 ms full fade)
+#define RADAR_HOLD_US       (500LL * 1000)  // keep the last position this long when the target drops out
+
+static float _radar_level[LED_COUNT_MAX];   // per LED 0..1
+static float _radar_pos = -1.0f;            // smoothed position in LEDs, -1 = no target
+
+static bool radar_active(void) {
+    return settings.radar_enable;
+}
+
+// Advance the radar display one tick. Returns true when the strip needs a redraw.
+static bool radar_step(void) {
+    static int64_t last_seen_us = 0;
+
+    int n = led_strip.led_count;
+    int width = settings.radar_width;
+    if (width < 1) width = 1;
+    if (width > 2 * n) width = 2 * n;
+
+    int min = settings.radar_min_mm, max = settings.radar_max_mm;
+    rd03d_target_t r = rd03d_get();
+    int64_t now = esp_timer_get_time();
+    // any detected target lights the strip; min/max only set where it is shown
+    bool present = r.valid && r.age_ms >= 0 && r.age_ms < 1000;
+
+    if (present) {
+        int d = r.distance_mm;
+        if (d < min) d = min;
+        if (d > max) d = max;
+        float target = (max > min) ? (float)(d - min) / (float)(max - min) * n : 0.0f;
+        _radar_pos = (_radar_pos < 0.0f) ? target : _radar_pos + (target - _radar_pos) * RADAR_SMOOTH;
+        last_seen_us = now;
+    } else if (now - last_seen_us > RADAR_HOLD_US) {
+        _radar_pos = -1.0f;
+    }
+
+    // window [lo, hi] around the target; an LED covers [i, i+1], partly covered LEDs are dimmer
+    float lo = _radar_pos - width / 2.0f;
+    float hi = _radar_pos + width / 2.0f;
+
+    bool changed = false;
+    for (int i = 0; i < n; i++) {
+        float goal = 0.0f;
+        if (_radar_pos >= 0.0f) {
+            float a = (lo > i) ? lo : (float)i;
+            float b = (hi < i + 1) ? hi : (float)(i + 1);
+            goal = (b > a) ? (b - a) : 0.0f;
+        }
+        float v = _radar_level[i];
+        if (v < goal)      { v += RADAR_FADE; if (v > goal) v = goal; }
+        else if (v > goal) { v -= RADAR_FADE; if (v < goal) v = goal; }
+        if (v != _radar_level[i]) {
+            _radar_level[i] = v;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 static void light_draw(void) {
-    ws2812_set_all_pixels(&led_strip, light_color(_cur_mireds, _cur_level));
+    if (!radar_active()) {
+        ws2812_set_all_pixels(&led_strip, light_color(_cur_mireds, _cur_level));
+    } else {
+        int n = led_strip.led_count;
+        uint32_t full = light_color(_cur_mireds, _cur_level);
+        for (int i = 0; i < n; i++) {
+            float v = _radar_level[i];
+            uint32_t color = (v <= 0.0f) ? WS2812_COLOR_BLACK
+                           : (v >= 1.0f) ? full
+                           : light_color(_cur_mireds, _cur_level * v);
+            ws2812_set_pixel(&led_strip, i, color);
+        }
+    }
     ws2812_update(&led_strip);
 }
 
@@ -674,17 +755,16 @@ static void light_apply(const light_target_t *t) {
         // switching on or off
         _shown_on = t->on;
 
-        // an explicit transition time from Home Assistant always means a plain fade
-        if (t->transition_ms >= 0) {
-            light_ease_to(level, t->mireds, (uint32_t)t->transition_ms);
-            return;
-        }
+        // The configured on/off transition always wins: scenes, buttons and automations often
+        // send a "transition" along, which would otherwise skip the effect. Home Assistant's
+        // transition time is only used as the fade duration for TRANSITION_FADE (below).
 
         // effects need a fully dark (on) or settled (off) strip; otherwise just fade
         bool from_dark = (_cur_level <= 0.0f);
         bool settled = (_ease_pos >= _ease_ticks);
 
-        switch ((transition_t)settings.transition) {
+        // radar display: effects would draw the whole strip, so just fade
+        switch (radar_active() ? TRANSITION_FADE : (transition_t)settings.transition) {
             case TRANSITION_INSTANT:
                 light_ease_to(level, t->mireds, 0);
                 return;
@@ -724,7 +804,8 @@ static void light_apply(const light_target_t *t) {
             default:
                 break;
         }
-        ms = LIGHT_FADE_MS;     // TRANSITION_FADE, or an effect that can't start right now
+        // TRANSITION_FADE, or an effect that can't start right now
+        ms = (t->transition_ms >= 0) ? (uint32_t)t->transition_ms : LIGHT_FADE_MS;
     } else {
         // brightness / colour temperature change (or repeated on/off)
         ms = (t->transition_ms >= 0) ? (uint32_t)t->transition_ms : LIGHT_CHANGE_MS;
@@ -812,6 +893,8 @@ void app_main(void)
         }
     }
 
+    rd03d_init();
+
     // create defualt event loop
     esp_event_loop_create_default();
 
@@ -849,6 +932,7 @@ void app_main(void)
     uint32_t applied_seq = light_get_target().seq;
     bool publish_pending = true;    // report the power-up state
     int64_t next_status_us = 0;     // publish status right away
+    int64_t next_radar_us = 0;
 
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(LIGHT_TICK_MS));
@@ -861,8 +945,20 @@ void app_main(void)
             publish_pending = true;
         }
 
+        // radar display: read the sensor every tick; redraw when segments moved
+        // or the mode was switched on/off from the web page
+        static bool radar_was_active = false;
+        bool radar_redraw = (radar_active() != radar_was_active);
+        radar_was_active = radar_active();
+        if (radar_was_active && radar_step()) {
+            radar_redraw = true;
+        }
+
         // move the output one tick towards the target; report once it has arrived
         bool fading = light_ease_step();
+        if (radar_redraw && !fading) {
+            light_draw();
+        }
         if (publish_pending && !fading) {
             ha_lib_light_set_ct_state(light_handle, target.on, target.brightness, target.mireds);
             publish_pending = false;
@@ -878,6 +974,19 @@ void app_main(void)
 
         // configuration entities: on change, and periodically in case the broker lost them
         config_publish(periodic);
+
+        // radar: log the measurement once per second
+        if (now_us >= next_radar_us) {
+            next_radar_us = now_us + 1000000LL;
+            rd03d_target_t r = rd03d_get();
+            if (r.age_ms < 0 || r.age_ms > 2000) {
+                ESP_LOGW("RD03D", "No data from sensor (last frame %lld ms ago)", r.age_ms);
+            } 
+            else if (r.valid) {
+                ESP_LOGI("RD03D", "Distance %u mm (x %d mm, y %d mm, %d cm/s)",
+                         r.distance_mm, r.x_mm, r.y_mm, r.speed_cms);
+            }
+        }
 
         // LED count changed from Home Assistant: applied at boot
         if (_restart_requested) {

@@ -7,6 +7,7 @@
 #include "esp_log.h"
 #include "secret.h"
 #include "ha_lib.h"
+#include "rd03d.h"
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 
@@ -141,12 +142,28 @@ const char html[] =
 "    sel.innerHTML = '';\n"
 "    data.transitions.forEach((name, i) => sel.add(new Option(name, i)));\n"
 "    sel.value = data.transition;\n"
+"    document.getElementById('radar_enable').checked = data.radar_enable;\n"
+"    document.getElementById('radar_width').value = data.radar_width;\n"
+"    document.getElementById('radar_width').max = data.led_count * 2;\n"
+"    document.getElementById('radar_min_mm').value = data.radar_min_mm;\n"
+"    document.getElementById('radar_max_mm').value = data.radar_max_mm;\n"
 "    document.getElementById('mqtt_uri').value = data.mqtt_uri;\n"
 "    document.getElementById('mqtt_user').value = data.mqtt_user;\n"
 "    document.getElementById('mqtt_pass').value = data.mqtt_pass;\n"
 "    document.getElementById('device_name').value = data.device_name;\n"
 "  }\n"
 "  setInterval(debug_poll, 1000);\n"
+"  setInterval(radar_poll, 250);\n"
+"}\n"
+"\n"
+"async function radar_poll() {\n"
+"  const el = document.getElementById('radar');\n"
+"  try {\n"
+"    const r = await (await fetch('/api/radar')).json();\n"
+"    if (r.age_ms < 0 || r.age_ms > 2000) el.textContent = 'No data from sensor';\n"
+"    else if (!r.valid) el.textContent = 'No target';\n"
+"    else el.textContent = (r.distance_mm / 1000).toFixed(2) + ' m  (x ' + r.x_mm + ' mm, y ' + r.y_mm + ' mm, ' + r.speed_cms + ' cm/s)';\n"
+"  } catch (e) { el.textContent = '-'; }\n"
 "}\n"
 "\n"
 "async function saveSettings() {\n"
@@ -157,6 +174,10 @@ const char html[] =
 "    dhcp_enable: document.getElementById('dhcp_enable').checked,\n"
 "    led_count: parseInt(document.getElementById('led_count').value),\n"
 "    transition: parseInt(document.getElementById('transition').value),\n"
+"    radar_enable: document.getElementById('radar_enable').checked,\n"
+"    radar_width: parseInt(document.getElementById('radar_width').value),\n"
+"    radar_min_mm: parseInt(document.getElementById('radar_min_mm').value),\n"
+"    radar_max_mm: parseInt(document.getElementById('radar_max_mm').value),\n"
 "    mqtt_uri: document.getElementById('mqtt_uri').value,\n"
 "    mqtt_user: document.getElementById('mqtt_user').value,\n"
 "    mqtt_pass: document.getElementById('mqtt_pass').value,\n"
@@ -230,11 +251,18 @@ const char html[] =
 "<div class=\"row\">\n"
 "<div class=\"col\" style=\"text-align: center;\">\n"
 "<h1>Device Configuration " SW_VERSION_STR "</h1>\n"
+"<h3>Radar</h3>\n"
+"<p>Distance: <b id=\"radar\">-</b></p>\n"
 "<form onsubmit=\"event.preventDefault(); saveSettings();\">\n"
 "<label>Device Name: <input type=\"text\" id=\"device_name\"></label><br>\n"
 "<h3>LED Strip</h3>\n"
 "<label>LED Count: <input type=\"number\" id=\"led_count\" min=\"1\" max=\"1000\" required></label> <small>(applied after reboot)</small><br>\n"
 "<label>On/Off Transition: <select id=\"transition\"></select></label><br>\n"
+"<h3>Radar Display</h3>\n"
+"<label>Enable: <input type=\"checkbox\" id=\"radar_enable\"></label><br>\n"
+"<label>Lit segments around target: <input type=\"number\" id=\"radar_width\" min=\"1\" required></label> <small>(1 to 2x LED count)</small><br>\n"
+"<label>Min distance (mm): <input type=\"number\" id=\"radar_min_mm\" min=\"0\" max=\"8000\" required></label><br>\n"
+"<label>Max distance (mm): <input type=\"number\" id=\"radar_max_mm\" min=\"0\" max=\"8000\" required></label><br>\n"
 "<h3>Network Configuration</h3>\n"
 "<label>IP Address: <input type=\"text\" id=\"ip_address\" required pattern=\"^((\\d{1,2}|1\\d\\d|2[0-4]\\d|25[0-5])\\.){3}(\\d{1,2}|1\\d\\d|2[0-4]\\d|25[0-5])$\"></label><br>\n"
 "<label>Gateway: <input type=\"text\" id=\"gateway\" required pattern=\"^((\\d{1,2}|1\\d\\d|2[0-4]\\d|25[0-5])\\.){3}(\\d{1,2}|1\\d\\d|2[0-4]\\d|25[0-5])$\"></label><br>\n"
@@ -282,6 +310,10 @@ static esp_err_t api_get_settings_handler(httpd_req_t *req)
     cJSON_AddBoolToObject(json, "dhcp_enable", settings.dhcp_enable);
     cJSON_AddNumberToObject(json, "led_count", settings.led_count);
     cJSON_AddNumberToObject(json, "transition", settings.transition);
+    cJSON_AddBoolToObject(json, "radar_enable", settings.radar_enable);
+    cJSON_AddNumberToObject(json, "radar_width", settings.radar_width);
+    cJSON_AddNumberToObject(json, "radar_min_mm", settings.radar_min_mm);
+    cJSON_AddNumberToObject(json, "radar_max_mm", settings.radar_max_mm);
     cJSON_AddItemToObject(json, "transitions", cJSON_CreateStringArray(transition_names, TRANSITION_COUNT));
     cJSON_AddStringToObject(json, "mqtt_uri", settings.mqtt_uri);
     cJSON_AddStringToObject(json, "mqtt_user", settings.mqtt_user);
@@ -357,6 +389,24 @@ static esp_err_t api_post_settings_handler(httpd_req_t *req)
     item = cJSON_GetObjectItemCaseSensitive(json, "transition");
     if (cJSON_IsNumber(item) && item->valueint >= 0 && item->valueint < TRANSITION_COUNT)
         settings.transition = item->valueint;
+
+    item = cJSON_GetObjectItemCaseSensitive(json, "radar_enable");
+    if (cJSON_IsBool(item))
+        settings.radar_enable = cJSON_IsTrue(item);
+
+    // limited to 2x the LED count when used (the LED count may change after a reboot)
+    item = cJSON_GetObjectItemCaseSensitive(json, "radar_width");
+    if (cJSON_IsNumber(item) && item->valueint >= 1 && item->valueint <= RADAR_WIDTH_MAX)
+        settings.radar_width = item->valueint;
+
+    item = cJSON_GetObjectItemCaseSensitive(json, "radar_min_mm");
+    if (cJSON_IsNumber(item) && item->valueint >= 0 && item->valueint <= RADAR_DISTANCE_MAX_MM)
+        settings.radar_min_mm = item->valueint;
+
+    item = cJSON_GetObjectItemCaseSensitive(json, "radar_max_mm");
+    if (cJSON_IsNumber(item) && item->valueint >= 0 && item->valueint <= RADAR_DISTANCE_MAX_MM)
+        settings.radar_max_mm = item->valueint;
+
     item = cJSON_GetObjectItemCaseSensitive(json, "mqtt_uri");
     if (cJSON_IsString(item) && (item->valuestring != NULL))
         strncpy(settings.mqtt_uri, item->valuestring, sizeof(settings.mqtt_uri));
@@ -399,6 +449,18 @@ static esp_err_t api_reboot_handler(httpd_req_t *req)
     // Restart the ESP device
     esp_restart();
 
+    return ESP_OK;
+}
+
+static esp_err_t api_radar_handler(httpd_req_t *req)
+{
+    rd03d_target_t t = rd03d_get();
+    char buf[128];
+    snprintf(buf, sizeof(buf),
+             "{\"valid\":%s,\"distance_mm\":%u,\"x_mm\":%d,\"y_mm\":%d,\"speed_cms\":%d,\"age_ms\":%lld}",
+             t.valid ? "true" : "false", t.distance_mm, t.x_mm, t.y_mm, t.speed_cms, t.age_ms);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_send(req, buf, strlen(buf));
     return ESP_OK;
 }
 
@@ -465,6 +527,13 @@ httpd_handle_t start_webserver(void)
             .handler = debug_logs_get_handler,
         };
         httpd_register_uri_handler(server, &debug_logs_uri);
+
+        static const httpd_uri_t radar_uri = {
+            .uri = "/api/radar",
+            .method = HTTP_GET,
+            .handler = api_radar_handler,
+        };
+        httpd_register_uri_handler(server, &radar_uri);
     }
 
     return NULL;

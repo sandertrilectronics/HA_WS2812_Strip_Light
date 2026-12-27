@@ -30,6 +30,10 @@ device_settings_t settings = {
     .dhcp_enable = true,
     .led_count = 15,
     .transition = TRANSITION_MIDDLE_OUT,
+    .radar_enable = false,
+    .radar_width = 4,
+    .radar_min_mm = 300,
+    .radar_max_mm = 3000,
     .mqtt_uri = "mqtt://broker.hivemq.com",
     .mqtt_user = "user",
     .mqtt_pass = "pass",
@@ -50,6 +54,10 @@ esp_err_t save_settings(const device_settings_t *settings) {
     cJSON_AddBoolToObject(root, "dhcp_enable", settings->dhcp_enable);
     cJSON_AddNumberToObject(root, "led_count", settings->led_count);
     cJSON_AddNumberToObject(root, "transition", settings->transition);
+    cJSON_AddBoolToObject(root, "radar_enable", settings->radar_enable);
+    cJSON_AddNumberToObject(root, "radar_width", settings->radar_width);
+    cJSON_AddNumberToObject(root, "radar_min_mm", settings->radar_min_mm);
+    cJSON_AddNumberToObject(root, "radar_max_mm", settings->radar_max_mm);
     cJSON_AddStringToObject(root, "mqtt_uri", settings->mqtt_uri);
     cJSON_AddStringToObject(root, "mqtt_user", settings->mqtt_user);
     cJSON_AddStringToObject(root, "mqtt_pass", settings->mqtt_pass);
@@ -138,6 +146,26 @@ esp_err_t load_settings(device_settings_t *settings) {
     if (cJSON_IsNumber(temp) && temp->valueint >= 0 && temp->valueint < TRANSITION_COUNT) {
         settings->transition = temp->valueint;
     }
+
+    temp = cJSON_GetObjectItemCaseSensitive(root, "radar_enable");
+    if (cJSON_IsBool(temp)) {
+        settings->radar_enable = cJSON_IsTrue(temp);
+    }
+
+    temp = cJSON_GetObjectItemCaseSensitive(root, "radar_width");
+    if (cJSON_IsNumber(temp) && temp->valueint >= 1 && temp->valueint <= RADAR_WIDTH_MAX) {
+        settings->radar_width = temp->valueint;
+    }
+
+    temp = cJSON_GetObjectItemCaseSensitive(root, "radar_min_mm");
+    if (cJSON_IsNumber(temp) && temp->valueint >= 0 && temp->valueint <= RADAR_DISTANCE_MAX_MM) {
+        settings->radar_min_mm = temp->valueint;
+    }
+
+    temp = cJSON_GetObjectItemCaseSensitive(root, "radar_max_mm");
+    if (cJSON_IsNumber(temp) && temp->valueint >= 0 && temp->valueint <= RADAR_DISTANCE_MAX_MM) {
+        settings->radar_max_mm = temp->valueint;
+    }
     temp = cJSON_GetObjectItemCaseSensitive(root, "mqtt_uri");
     if (cJSON_IsString(temp) && (temp->valuestring != NULL)) {
         strncpy(settings->mqtt_uri, temp->valuestring, sizeof(settings->mqtt_uri));
@@ -171,6 +199,9 @@ void print_settings(const device_settings_t *settings) {
     ESP_LOGI("Settings", "  DHCP Enable  : %s", settings->dhcp_enable ? "true" : "false");
     ESP_LOGI("Settings", "  LED Count    : %d", settings->led_count);
     ESP_LOGI("Settings", "  Transition   : %s", transition_names[settings->transition]);
+    ESP_LOGI("Settings", "  Radar enable : %s", settings->radar_enable ? "true" : "false");
+    ESP_LOGI("Settings", "  Radar width  : %d LEDs", settings->radar_width);
+    ESP_LOGI("Settings", "  Radar range  : %d - %d mm", settings->radar_min_mm, settings->radar_max_mm);
     ESP_LOGI("Settings", "  MQTT URI     : %s", settings->mqtt_uri);
     ESP_LOGI("Settings", "  MQTT User    : %s", settings->mqtt_user);
     ESP_LOGI("Settings", "  MQTT Pass    : %s", settings->mqtt_pass);

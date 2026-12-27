@@ -6,6 +6,9 @@
 #define LED_COUNT_MIN   1
 #define LED_COUNT_MAX   1000
 
+#define RADAR_WIDTH_MAX         (2 * LED_COUNT_MAX)     // radar_width: 1..2x LED count
+#define RADAR_DISTANCE_MAX_MM   8000
+
 // On/off transition style (values are stored in the settings: only append new ones)
 typedef enum {
     TRANSITION_MIDDLE_OUT = 0,  // from both ends towards the middle (off: reverse)
@@ -32,6 +35,10 @@ typedef struct {
     bool dhcp_enable;
     int led_count;          // number of LEDs on the strip (applied after reboot)
     int transition;         // transition_t
+    bool radar_enable;      // radar display on/off
+    int radar_width;        // LEDs lit around the target (1..2x led_count, clamped at use)
+    int radar_min_mm;       // distance mapped to the first LED
+    int radar_max_mm;       // distance mapped to the last LED
     char mqtt_uri[128];     // e.g., "mqtt://broker.hivemq.com"
     char mqtt_user[64];
     char mqtt_pass[64];
